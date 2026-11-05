@@ -1,0 +1,28 @@
+[Unit]
+Description=putioarr (Transmission-compatible put.io proxy for the arr stack)
+
+[Container]
+# The upstream arm64 image is broken (glibc binary on an Alpine/musl base fails
+# with "__res_init: symbol not found"), so build it locally with a musl target:
+#   git clone https://github.com/wouterdebie/putioarr.git
+#   cd putioarr
+#   sed -i '/"arm64")/,/;;/{s/apt install -y g++-aarch64-linux-gnu libc6-dev-arm64-cross/apt install -y musl-tools/;s/aarch64-unknown-linux-gnu/aarch64-unknown-linux-musl/}' docker/build.sh
+#   podman build -t localhost/putioarr:latest -f docker/Dockerfile .
+Image=localhost/putioarr:latest
+AutoUpdate=local
+Volume=/etc/localtime:/etc/localtime:ro
+Volume=/etc/containers/systemd/env/putioarr.config.toml:/config/config.toml:ro
+Volume=/mnt/md0/media/downloads/arr:/downloads
+Network=arr.network
+SecurityLabelDisable=true
+Environment=PUID=1000
+Environment=PGID=1000
+HostName=putioarr
+
+[Service]
+TimeoutStartSec=900
+Restart=always
+
+[Install]
+# Start by default on boot
+WantedBy=multi-user.target default.target
