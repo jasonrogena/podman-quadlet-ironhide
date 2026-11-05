@@ -1,0 +1,22 @@
+[Unit]
+Description=Maintainerr
+
+[Container]
+Image=ghcr.io/maintainerr/maintainerr:latest
+AutoUpdate=registry
+Volume=/etc/localtime:/etc/localtime:ro
+Volume=maintainerr-data.volume:/opt/data
+Volume=/etc/containers/systemd/volume-data/maintainerr.container/etc/services:/etc/services:ro
+Volume=/etc/containers/systemd/volume-data/maintainerr.container/etc/container-dns/txt:/etc/container-dns/txt:ro
+Network=end0_vlan.network
+Network=plex-media-server.network
+Network=arr.network
+HostName=maintainerr
+
+[Service]
+TimeoutStartSec=900
+Restart=always
+
+[Install]
+# Start by default on boot
+WantedBy=multi-user.target default.target

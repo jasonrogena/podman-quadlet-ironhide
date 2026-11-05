@@ -1,0 +1,4 @@
+[6246/tcp]
+domain=maintainerr.apps.rogena.me
+healthz=/api/health/live
+okstatus=200
