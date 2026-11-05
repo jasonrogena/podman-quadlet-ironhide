@@ -14,19 +14,46 @@ index a44f3a1..78da87d 100755
      *)
          echo "Unsupported architecture: $TARGETARCH"
 diff --git a/src/http/handlers.rs b/src/http/handlers.rs
-index 66f4b00..65c25e7 100644
+index 66f4b00..0674667 100644
 --- a/src/http/handlers.rs
 +++ b/src/http/handlers.rs
-@@ -62,6 +62,8 @@ pub(crate) async fn handle_torrent_add(
+@@ -45,6 +45,23 @@ fn determine_category(download_dir: &str, config: &Config) -> String {
+     "default".to_string()
+ }
+ 
++/// Clients like Sportarr send the category as a Transmission label instead of a
++/// category-specific download-dir; use it when it names a configured category.
++fn category_from_labels(
++    arguments: &serde_json::Map<String, serde_json::Value>,
++    config: &Config,
++) -> Option<String> {
++    let labels = arguments.get("labels")?.as_array()?;
++    let label = labels.iter().filter_map(|l| l.as_str()).find(|l| {
++        config
++            .all_arrs()
++            .iter()
++            .any(|(_, _, arr)| arr.category.as_deref() == Some(*l))
++    })?;
++    info!("category match: label {:?}", label);
++    Some(label.to_string())
++}
++
+ pub(crate) async fn handle_torrent_add(
+     api_token: &str,
+     payload: &web::Json<TransmissionRequest>,
+@@ -61,7 +78,10 @@ pub(crate) async fn handle_torrent_add(
+         .unwrap_or(&app_data.config.download_directory)
          .to_string();
  
-     let category = determine_category(&download_dir, &app_data.config);
+-    let category = determine_category(&download_dir, &app_data.config);
++    let category = category_from_labels(arguments, &app_data.config)
++        .unwrap_or_else(|| determine_category(&download_dir, &app_data.config));
 +    // (hash, name) reported back as torrent-added; Sportarr tracks the download by this hash.
 +    let mut added: Option<(String, String)> = None;
      if arguments.contains_key("metainfo") {
          // .torrent files
          let b64 = arguments["metainfo"].as_str().unwrap();
-@@ -73,6 +75,7 @@ pub(crate) async fn handle_torrent_add(
+@@ -73,6 +93,7 @@ pub(crate) async fn handle_torrent_add(
          match Torrent::read_from_bytes(bytes) {
              Ok(t) => {
                  let hash = t.info_hash();
@@ -34,7 +61,7 @@ index 66f4b00..65c25e7 100644
                  let full_download_dir = if category != "default" {
                      format!("{}/{}", app_data.config.download_directory, category)
                  } else {
-@@ -103,6 +106,12 @@ pub(crate) async fn handle_torrent_add(
+@@ -103,6 +124,12 @@ pub(crate) async fn handle_torrent_add(
              Ok(m) => {
                  if let Some(xt) = &m.xt {
                      let hash = xt.strip_prefix("urn:btih:").unwrap_or(xt);
@@ -47,7 +74,7 @@ index 66f4b00..65c25e7 100644
                      let full_download_dir = if category != "default" {
                          format!("{}/{}", app_data.config.download_directory, category)
                      } else {
-@@ -138,7 +147,9 @@ pub(crate) async fn handle_torrent_add(
+@@ -138,7 +165,9 @@ pub(crate) async fn handle_torrent_add(
              }
          }
      };
@@ -58,7 +85,7 @@ index 66f4b00..65c25e7 100644
  }
  
  pub(crate) async fn handle_torrent_remove(
-@@ -315,6 +326,7 @@ pub(crate) async fn handle_torrent_get(
+@@ -315,6 +344,7 @@ pub(crate) async fn handle_torrent_get(
              seconds_downloading: 0,
              error_string: None,
              downloaded_ever: if complete { size } else { 0 },
@@ -66,7 +93,7 @@ index 66f4b00..65c25e7 100644
              seed_ratio_limit: 0.0,
              seed_ratio_mode: 0,
              seed_idle_limit: 0,
-@@ -323,6 +335,16 @@ pub(crate) async fn handle_torrent_get(
+@@ -323,6 +353,16 @@ pub(crate) async fn handle_torrent_get(
          });
      }
  

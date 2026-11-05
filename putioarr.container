@@ -7,7 +7,8 @@ Description=putioarr (Transmission-compatible put.io proxy for the arr stack)
 #   with "__res_init: symbol not found")
 # - speaks stricter Transmission RPC for Sportarr: answers session-stats, sends
 #   rpc-version/status as numbers, adds percentDone, returns torrent-added from
-#   torrent-add, omits null hashString, and logs unknown methods instead of panicking
+#   torrent-add, omits null hashString, takes the category from Transmission labels,
+#   and logs unknown methods instead of panicking
 #   git clone https://github.com/wouterdebie/putioarr.git
 #   cd putioarr
 #   git apply /etc/containers/systemd/volume-data/putioarr.container/putioarr-local.patch
