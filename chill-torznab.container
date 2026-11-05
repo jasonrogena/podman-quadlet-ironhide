@@ -1,0 +1,22 @@
+[Unit]
+Description=chill-torznab (Torznab indexer backed by chill.institute, for Prowlarr)
+
+[Container]
+Image=docker.io/library/python:3-alpine
+AutoUpdate=registry
+Volume=/etc/localtime:/etc/localtime:ro
+Volume=/etc/containers/systemd/volume-data/chill-torznab.container/app:/app:ro
+Network=arr.network
+EnvironmentFile=/etc/containers/systemd/env/chill-torznab.env
+Environment=PYTHONUNBUFFERED=1
+User=65534:65534
+Exec=python /app/chill_torznab.py
+HostName=chill-torznab
+
+[Service]
+TimeoutStartSec=900
+Restart=always
+
+[Install]
+# Start by default on boot
+WantedBy=multi-user.target default.target

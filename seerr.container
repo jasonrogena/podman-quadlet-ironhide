@@ -1,0 +1,24 @@
+[Unit]
+Description=Seerr
+
+[Container]
+Image=ghcr.io/seerr-team/seerr:latest
+AutoUpdate=registry
+RunInit=true
+Volume=/etc/localtime:/etc/localtime:ro
+Volume=seerr-config.volume:/app/config:nocopy
+Volume=/etc/containers/systemd/volume-data/seerr.container/etc/services:/etc/services:ro
+Volume=/etc/containers/systemd/volume-data/seerr.container/etc/container-dns/txt:/etc/container-dns/txt:ro
+Network=end0_vlan.network
+Network=plex-media-server.network
+Network=arr.network
+SecurityLabelDisable=true
+HostName=seerr
+
+[Service]
+TimeoutStartSec=900
+Restart=always
+
+[Install]
+# Start by default on boot
+WantedBy=multi-user.target default.target

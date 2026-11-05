@@ -1,0 +1,4 @@
+[5055/tcp]
+domain=seerr.apps.rogena.me
+healthz=/api/v1/status
+okstatus=200
