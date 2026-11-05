@@ -1,0 +1,4 @@
+[1867/tcp]
+domain=sportarr.apps.rogena.me
+healthz=/ping
+okstatus=200
