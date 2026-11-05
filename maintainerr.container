@@ -6,10 +6,7 @@ Image=ghcr.io/maintainerr/maintainerr:latest
 AutoUpdate=registry
 Volume=/etc/localtime:/etc/localtime:ro
 Volume=maintainerr-data.volume:/opt/data
-Network=end0_vlan.network
-Network=plex-media-server.network
-Network=arr.network
-HostName=maintainerr
+Pod=maintainerr.pod
 
 [Service]
 TimeoutStartSec=900

@@ -1,0 +1,5 @@
+[Pod]
+Network=end0_vlan.network
+Network=plex-media-server.network
+Network=arr.network
+HostName=maintainerr

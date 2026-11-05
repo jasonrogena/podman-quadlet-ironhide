@@ -1,0 +1,19 @@
+[Unit]
+Description=Maintainerr Avahi
+
+[Container]
+# Maintainerr has no authentication, so it is LAN-only (no public apps domain);
+# this advertises it as maintainerr.local via mDNS.
+Image=docker.io/flungo/avahi:latest
+AutoUpdate=registry
+Environment=SERVER_HOST_NAME=maintainerr
+Environment=SERVER_DOMAIN_NAME=local
+Pod=maintainerr.pod
+
+[Service]
+TimeoutStartSec=900
+Restart=always
+
+[Install]
+# Start by default on boot
+WantedBy=multi-user.target default.target
