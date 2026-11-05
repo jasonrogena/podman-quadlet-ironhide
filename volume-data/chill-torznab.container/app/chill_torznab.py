@@ -33,9 +33,18 @@ EMPTY_MUSIC_QUERY = os.environ.get("EMPTY_MUSIC_QUERY", "FLAC")
 TIMEOUT = 60
 
 CAT_MOVIES, CAT_MOVIES_HD, CAT_MOVIES_UHD = 2000, 2040, 2045
-CAT_TV, CAT_TV_HD, CAT_TV_UHD = 5000, 5040, 5045
+CAT_TV, CAT_TV_HD, CAT_TV_UHD, CAT_TV_SPORT = 5000, 5040, 5045, 5060
 CAT_AUDIO, CAT_AUDIO_MP3, CAT_AUDIO_LOSSLESS = 3000, 3010, 3040
 
+# League/event names; sports releases rarely carry SxxEyy, so without this they'd look like films.
+SPORT_RE = re.compile(
+    r"\b(UFC|Bellator|PFL|ONE[ .]Championship|WWE|AEW|NFL|NBA|WNBA|NHL|MLB|MLS|NCAA[FB]?|Formula[ .]?[1E]|F1|"
+    r"Grand[ .]Prix|MotoGP|NASCAR|IndyCar|WRC|Premier[ .]League|EPL|La[ .]Liga|Serie[ .]A|Bundesliga|Ligue[ .]1|"
+    r"UEFA|Champions[ .]League|Europa[ .]League|FA[ .]Cup|World[ .]Cup|Super[ .]Bowl|Wimbledon|Roland[ .]Garros|"
+    r"US[ .]Open|Australian[ .]Open|Six[ .]Nations|Rugby|Cricket|IPL|PGA|Masters[ .]Tournament|Ryder[ .]Cup|"
+    r"Tour[ .]de[ .]France|Boxing|Wrestlemania|PPV)\b",
+    re.I,
+)
 EPISODE_RE = re.compile(r"\bS\d{1,2}(E\d{1,3})?\b|\b\d{1,2}x\d{2}\b", re.I)
 # Audio formats only count when nothing marks the release as video ("AAC5.1 x264" is a film).
 AUDIO_RE = re.compile(
@@ -73,6 +82,7 @@ CAPS = """<?xml version="1.0" encoding="UTF-8"?>
     <category id="5000" name="TV">
       <subcat id="5040" name="TV/HD"/>
       <subcat id="5045" name="TV/UHD"/>
+      <subcat id="5060" name="TV/Sport"/>
     </category>
   </categories>
 </caps>
@@ -136,6 +146,8 @@ def category(result):
     title = result.get("title", "")
     res = (info.get("resolution") or "").lower()
     is_tv = info.get("season") is not None or bool(EPISODE_RE.search(title))
+    if SPORT_RE.search(title):
+        return CAT_TV, CAT_TV_SPORT
     if not is_tv and not res and AUDIO_RE.search(title) and not VIDEO_RE.search(title):
         return CAT_AUDIO, CAT_AUDIO_LOSSLESS if LOSSLESS_RE.search(title) else CAT_AUDIO_MP3
     if is_tv:

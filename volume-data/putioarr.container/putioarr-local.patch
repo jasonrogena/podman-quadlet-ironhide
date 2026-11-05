@@ -1,0 +1,42 @@
+diff --git a/docker/build.sh b/docker/build.sh
+index a44f3a1..78da87d 100755
+--- a/docker/build.sh
++++ b/docker/build.sh
+@@ -12,8 +12,8 @@ case $TARGETARCH in
+         export CARGO_BUILD_TARGET=x86_64-unknown-linux-musl
+     ;;
+     "arm64")
+-        apt install -y g++-aarch64-linux-gnu libc6-dev-arm64-cross
+-        export CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu
++        apt install -y musl-tools
++        export CARGO_BUILD_TARGET=aarch64-unknown-linux-musl
+     ;;
+     *)
+         echo "Unsupported architecture: $TARGETARCH"
+diff --git a/src/http/routes.rs b/src/http/routes.rs
+index c0ff564..cf79630 100644
+--- a/src/http/routes.rs
++++ b/src/http/routes.rs
+@@ -10,7 +10,7 @@ use actix_web::{
+ };
+ use actix_web_httpauth::headers::authorization::{Authorization, Basic};
+ use anyhow::{bail, Context, Result};
+-use log::error;
++use log::{error, warn};
+ use serde_json::json;
+ 
+ const SESSION_ID: &str = "useless-session-id";
+@@ -47,7 +47,12 @@ pub(crate) async fn rpc_post(
+                 return HttpResponse::BadRequest().body(e.to_string());
+             }
+         },
+-        _ => panic!("Unknwon method {}", payload.method),
++        // Sportarr calls this to test the connection; there are no real stats to report.
++        "session-stats" => Some(json!({})),
++        _ => {
++            warn!("Unknown method {}", payload.method);
++            None
++        }
+     };
+ 
+     let response = TransmissionResponse {

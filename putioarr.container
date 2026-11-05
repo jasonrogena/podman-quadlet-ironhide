@@ -2,11 +2,14 @@
 Description=putioarr (Transmission-compatible put.io proxy for the arr stack)
 
 [Container]
-# The upstream arm64 image is broken (glibc binary on an Alpine/musl base fails
-# with "__res_init: symbol not found"), so build it locally with a musl target:
+# Built locally with volume-data/putioarr.container/putioarr-local.patch, which
+# - builds arm64 against musl (upstream's glibc binary on an Alpine base fails
+#   with "__res_init: symbol not found")
+# - answers Transmission's session-stats (used by Sportarr's connection test) and
+#   logs unknown RPC methods instead of panicking
 #   git clone https://github.com/wouterdebie/putioarr.git
 #   cd putioarr
-#   sed -i '/"arm64")/,/;;/{s/apt install -y g++-aarch64-linux-gnu libc6-dev-arm64-cross/apt install -y musl-tools/;s/aarch64-unknown-linux-gnu/aarch64-unknown-linux-musl/}' docker/build.sh
+#   git apply /etc/containers/systemd/volume-data/putioarr.container/putioarr-local.patch
 #   podman build -t localhost/putioarr:latest -f docker/Dockerfile .
 Image=localhost/putioarr:latest
 AutoUpdate=local
