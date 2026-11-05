@@ -10,6 +10,7 @@ Environment:
   CHILL_API_BASE  default https://api.chill.institute
   LISTEN_PORT     default 9117
   EMPTY_QUERY     query used for searches without one (Prowlarr's test, RSS sync), default 1080p
+  EMPTY_MUSIC_QUERY  the same for music searches, default FLAC
 """
 
 import json
@@ -28,12 +29,24 @@ API_BASE = os.environ.get("CHILL_API_BASE", "https://api.chill.institute").rstri
 TOKEN = os.environ.get("CHILL_TOKEN", "")
 PORT = int(os.environ.get("LISTEN_PORT", "9117"))
 EMPTY_QUERY = os.environ.get("EMPTY_QUERY", "1080p")
+EMPTY_MUSIC_QUERY = os.environ.get("EMPTY_MUSIC_QUERY", "FLAC")
 TIMEOUT = 60
 
 CAT_MOVIES, CAT_MOVIES_HD, CAT_MOVIES_UHD = 2000, 2040, 2045
 CAT_TV, CAT_TV_HD, CAT_TV_UHD = 5000, 5040, 5045
+CAT_AUDIO, CAT_AUDIO_MP3, CAT_AUDIO_LOSSLESS = 3000, 3010, 3040
 
 EPISODE_RE = re.compile(r"\bS\d{1,2}(E\d{1,3})?\b|\b\d{1,2}x\d{2}\b", re.I)
+# Audio formats only count when nothing marks the release as video ("AAC5.1 x264" is a film).
+AUDIO_RE = re.compile(
+    r"\b(FLAC|ALAC|MP3|AAC|OGG|OPUS|WAV|APE|320\s?kbps|V0|24[- ]?bit|16[- ]?bit|Discography)\b", re.I
+)
+LOSSLESS_RE = re.compile(r"\b(FLAC|ALAC|WAV|APE|24[- ]?bit|16[- ]?bit)\b", re.I)
+VIDEO_RE = re.compile(
+    r"\b(x26[45]|h\.?26[45]|HEVC|AVC|XviD|DivX|\d{3,4}p|BluRay|BDRip|BRRip|WEB-?DL|WEBRip|HDTV|DVDRip|"
+    r"HDRip|REMUX|MKV|MP4|AVI)\b",
+    re.I,
+)
 BTIH_RE = re.compile(r"xt=urn:btih:([0-9a-z]+)", re.I)
 
 log = logging.getLogger("chill-torznab")
@@ -46,11 +59,16 @@ CAPS = """<?xml version="1.0" encoding="UTF-8"?>
     <search available="yes" supportedParams="q"/>
     <tv-search available="yes" supportedParams="q,season,ep"/>
     <movie-search available="yes" supportedParams="q"/>
+    <music-search available="yes" supportedParams="q,artist,album"/>
   </searching>
   <categories>
     <category id="2000" name="Movies">
       <subcat id="2040" name="Movies/HD"/>
       <subcat id="2045" name="Movies/UHD"/>
+    </category>
+    <category id="3000" name="Audio">
+      <subcat id="3010" name="Audio/MP3"/>
+      <subcat id="3040" name="Audio/Lossless"/>
     </category>
     <category id="5000" name="TV">
       <subcat id="5040" name="TV/HD"/>
@@ -98,6 +116,10 @@ def chill_search(query):
 
 def build_query(params):
     q = (params.get("q") or "").strip()
+    for key in ("artist", "album"):
+        value = (params.get(key) or "").strip()
+        if value and value.lower() not in q.lower():
+            q += f" {value}"
     season, ep = params.get("season", "").strip(), params.get("ep", "").strip()
     if season.isdigit():
         q += f" S{int(season):02d}"
@@ -111,8 +133,11 @@ def build_query(params):
 
 def category(result):
     info = field(result, "releaseInfo", "release_info") or {}
-    is_tv = info.get("season") is not None or bool(EPISODE_RE.search(result.get("title", "")))
+    title = result.get("title", "")
     res = (info.get("resolution") or "").lower()
+    is_tv = info.get("season") is not None or bool(EPISODE_RE.search(title))
+    if not is_tv and not res and AUDIO_RE.search(title) and not VIDEO_RE.search(title):
+        return CAT_AUDIO, CAT_AUDIO_LOSSLESS if LOSSLESS_RE.search(title) else CAT_AUDIO_MP3
     if is_tv:
         return CAT_TV, CAT_TV_UHD if res == "2160p" else CAT_TV_HD if res in ("720p", "1080p") else None
     return CAT_MOVIES, CAT_MOVIES_UHD if res == "2160p" else CAT_MOVIES_HD if res in ("720p", "1080p") else None
@@ -147,7 +172,8 @@ def render_items(results, search_type, wanted_cats):
             continue
         cat, subcat = category(r)
         # chill does free-text matching, so drop e.g. TV episodes from a movie search.
-        if (search_type == "movie" and cat != CAT_MOVIES) or (search_type == "tvsearch" and cat != CAT_TV):
+        expected = {"movie": CAT_MOVIES, "tvsearch": CAT_TV, "music": CAT_AUDIO}.get(search_type)
+        if expected and cat != expected:
             continue
         cats = [c for c in (cat, subcat) if c]
         if wanted_cats and not any(c in wanted_cats or (c // 1000) * 1000 in wanted_cats for c in cats):
@@ -216,14 +242,14 @@ class Handler(BaseHTTPRequestHandler):
         t = params.get("t", "")
         if t == "caps":
             return self.send(200, CAPS)
-        if t not in ("search", "tvsearch", "movie"):
+        if t not in ("search", "tvsearch", "movie", "music"):
             return self.send(200, error_xml(202, f"Function not available: {t}"))
 
         # chill.institute has no "latest releases" feed; a broad query stands in for
         # RSS sync and keeps Prowlarr's indexer test (which needs results) passing.
-        query = build_query(params) or EMPTY_QUERY
-
         wanted = {int(c) for c in params.get("cat", "").split(",") if c.strip().isdigit()}
+        music_only = t == "music" or (wanted and all(c // 1000 == 3 for c in wanted))
+        query = build_query(params) or (EMPTY_MUSIC_QUERY if music_only else EMPTY_QUERY)
         try:
             results = chill_search(query)
         except ChillError as e:
