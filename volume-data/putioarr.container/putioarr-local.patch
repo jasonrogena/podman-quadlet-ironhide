@@ -13,6 +13,76 @@ index a44f3a1..78da87d 100755
      ;;
      *)
          echo "Unsupported architecture: $TARGETARCH"
+diff --git a/src/http/handlers.rs b/src/http/handlers.rs
+index 66f4b00..65c25e7 100644
+--- a/src/http/handlers.rs
++++ b/src/http/handlers.rs
+@@ -62,6 +62,8 @@ pub(crate) async fn handle_torrent_add(
+         .to_string();
+ 
+     let category = determine_category(&download_dir, &app_data.config);
++    // (hash, name) reported back as torrent-added; Sportarr tracks the download by this hash.
++    let mut added: Option<(String, String)> = None;
+     if arguments.contains_key("metainfo") {
+         // .torrent files
+         let b64 = arguments["metainfo"].as_str().unwrap();
+@@ -73,6 +75,7 @@ pub(crate) async fn handle_torrent_add(
+         match Torrent::read_from_bytes(bytes) {
+             Ok(t) => {
+                 let hash = t.info_hash();
++                added = Some((hash.to_lowercase(), t.name.clone()));
+                 let full_download_dir = if category != "default" {
+                     format!("{}/{}", app_data.config.download_directory, category)
+                 } else {
+@@ -103,6 +106,12 @@ pub(crate) async fn handle_torrent_add(
+             Ok(m) => {
+                 if let Some(xt) = &m.xt {
+                     let hash = xt.strip_prefix("urn:btih:").unwrap_or(xt);
++                    let name = m
++                        .dn
++                        .as_ref()
++                        .map(|dn| urldecode::decode(dn.clone()))
++                        .unwrap_or_else(|| hash.to_string());
++                    added = Some((hash.to_lowercase(), name));
+                     let full_download_dir = if category != "default" {
+                         format!("{}/{}", app_data.config.download_directory, category)
+                     } else {
+@@ -138,7 +147,9 @@ pub(crate) async fn handle_torrent_add(
+             }
+         }
+     };
+-    Ok(None)
++    Ok(added.map(|(hash, name)| {
++        json!({ "torrent-added": { "id": 0, "hashString": hash, "name": name } })
++    }))
+ }
+ 
+ pub(crate) async fn handle_torrent_remove(
+@@ -315,6 +326,7 @@ pub(crate) async fn handle_torrent_get(
+             seconds_downloading: 0,
+             error_string: None,
+             downloaded_ever: if complete { size } else { 0 },
++            percent_done: 0.0,
+             seed_ratio_limit: 0.0,
+             seed_ratio_mode: 0,
+             seed_idle_limit: 0,
+@@ -323,6 +335,16 @@ pub(crate) async fn handle_torrent_get(
+         });
+     }
+ 
++    for t in transmission_transfers.iter_mut() {
++        t.percent_done = if t.is_finished && t.left_until_done == 0 {
++            1.0
++        } else if t.total_size > 0 {
++            ((t.total_size - t.left_until_done).max(0) as f64 / t.total_size as f64).min(0.999)
++        } else {
++            0.0
++        };
++    }
++
+     let torrents = json!(transmission_transfers);
+ 
+     let mut arguments = serde_json::Map::new();
 diff --git a/src/http/routes.rs b/src/http/routes.rs
 index c0ff564..cf79630 100644
 --- a/src/http/routes.rs
@@ -40,3 +110,77 @@ index c0ff564..cf79630 100644
      };
  
      let response = TransmissionResponse {
+diff --git a/src/services/transmission.rs b/src/services/transmission.rs
+index 2e12b84..b5bd562 100644
+--- a/src/services/transmission.rs
++++ b/src/services/transmission.rs
+@@ -20,7 +20,7 @@ pub struct TransmissionRequest {
+ #[derive(Serialize, Debug)]
+ pub struct TransmissionConfig {
+     #[serde(rename(serialize = "rpc-version"))]
+-    pub rpc_version: String,
++    pub rpc_version: u32,
+     #[serde(default)]
+     pub version: String,
+     #[serde(rename(serialize = "download-dir"))]
+@@ -38,7 +38,7 @@ pub struct TransmissionConfig {
+ impl Default for TransmissionConfig {
+     fn default() -> Self {
+         TransmissionConfig {
+-            rpc_version: String::from("18"),
++            rpc_version: 18,
+             version: String::from("14.0.0"),
+             download_dir: String::from("/"),
+             seed_ratio_limit: 1.0,
+@@ -53,6 +53,8 @@ impl Default for TransmissionConfig {
+ #[serde(rename_all = "camelCase")]
+ pub struct TransmissionTorrent {
+     pub id: u64,
++    // Omitted rather than null: strict clients (Sportarr) call string methods on it.
++    #[serde(skip_serializing_if = "Option::is_none")]
+     pub hash_string: Option<String>,
+     pub name: String,
+     pub download_dir: String,
+@@ -62,8 +64,11 @@ pub struct TransmissionTorrent {
+     pub eta: i64,
+     pub status: TransmissionTorrentStatus,
+     pub seconds_downloading: i64,
++    #[serde(skip_serializing_if = "Option::is_none")]
+     pub error_string: Option<String>,
+     pub downloaded_ever: i64,
++    // Filled in by torrent-get once the final local-download state is known.
++    pub percent_done: f64,
+     pub seed_ratio_limit: f32,
+     pub seed_ratio_mode: u32,
+     pub seed_idle_limit: u64,
+@@ -98,6 +103,7 @@ impl From<PutIOTransfer> for TransmissionTorrent {
+             seconds_downloading,
+             error_string: t.error_message,
+             downloaded_ever: t.downloaded.unwrap_or(0),
++            percent_done: 0.0,
+             seed_ratio_limit: 0.0,
+             seed_ratio_mode: 0,
+             seed_idle_limit: 0,
+@@ -107,7 +113,7 @@ impl From<PutIOTransfer> for TransmissionTorrent {
+     }
+ }
+ 
+-#[derive(Debug, Serialize, Clone, Copy, PartialEq)]
++#[derive(Debug, Clone, Copy, PartialEq)]
+ pub enum TransmissionTorrentStatus {
+     Stopped = 0,
+     CheckWait = 1,
+@@ -118,6 +124,13 @@ pub enum TransmissionTorrentStatus {
+     Seeding = 6,
+ }
+ 
++// Transmission reports status as a number; strict clients (Sportarr) reject the name.
++impl Serialize for TransmissionTorrentStatus {
++    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
++        serializer.serialize_u8(*self as u8)
++    }
++}
++
+ impl From<String> for TransmissionTorrentStatus {
+     fn from(value: String) -> Self {
+         match value.to_uppercase().as_str() {

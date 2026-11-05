@@ -31,6 +31,8 @@ PORT = int(os.environ.get("LISTEN_PORT", "9117"))
 EMPTY_QUERY = os.environ.get("EMPTY_QUERY", "1080p")
 EMPTY_MUSIC_QUERY = os.environ.get("EMPTY_MUSIC_QUERY", "FLAC")
 TIMEOUT = 60
+# chill's .torrent links: the adapter proxies these (see resolve_download).
+DOWNLOAD_PREFIX = f"{API_BASE}/download/"
 
 CAT_MOVIES, CAT_MOVIES_HD, CAT_MOVIES_UHD = 2000, 2040, 2045
 CAT_TV, CAT_TV_HD, CAT_TV_UHD, CAT_TV_SPORT = 5000, 5040, 5045, 5060
@@ -124,6 +126,36 @@ def chill_search(query):
     return body.get("results") or []
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def fix_magnet(magnet):
+    """chill redirects to magnets with a percent-encoded xt (urn%3Abtih%3A...), which Prowlarr rejects."""
+    head, _, query = magnet.partition("?")
+    parts = [
+        "xt=" + urllib.parse.unquote(p[3:]) if p.lower().startswith("xt=") else p
+        for p in query.split("&")
+    ]
+    return head + "?" + "&".join(parts)
+
+
+def resolve_download(url):
+    """Follow a chill download link. Returns ("magnet", uri) or ("torrent", bytes)."""
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        with opener.open(url, timeout=TIMEOUT) as resp:
+            return "torrent", resp.read()
+    except urllib.error.HTTPError as e:
+        location = e.headers.get("Location", "")
+        if e.code in (301, 302, 303, 307, 308) and location.lower().startswith("magnet:"):
+            return "magnet", fix_magnet(location)
+        raise ChillError(f"chill.institute download returned {e.code}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ChillError(f"chill.institute unreachable: {e}")
+
+
 def build_query(params):
     q = (params.get("q") or "").strip()
     for key in ("artist", "album"):
@@ -176,7 +208,7 @@ def attr(name, value):
     return f'      <torznab:attr name="{name}" value={quoteattr(str(value))}/>\n'
 
 
-def render_items(results, search_type, wanted_cats):
+def render_items(results, search_type, wanted_cats, base_url):
     out = []
     for r in results:
         link = r.get("link") or ""
@@ -190,16 +222,20 @@ def render_items(results, search_type, wanted_cats):
         cats = [c for c in (cat, subcat) if c]
         if wanted_cats and not any(c in wanted_cats or (c // 1000) * 1000 in wanted_cats for c in cats):
             continue
+        if link.startswith(DOWNLOAD_PREFIX):
+            dl = f"{base_url}/download?u={urllib.parse.quote(link, safe='')}"
+        else:
+            dl = link
         size = as_int(r.get("size"))
         seeders = as_int(r.get("seeders"))
         peers = as_int(r.get("peers"))
         item = "    <item>\n"
         item += f"      <title>{escape(r.get('title', ''))}</title>\n"
         item += f"      <guid isPermaLink=\"false\">{escape(str(r.get('id', '')) + '|' + link)}</guid>\n"
-        item += f"      <link>{escape(link)}</link>\n"
+        item += f"      <link>{escape(dl)}</link>\n"
         item += f"      <pubDate>{pub_date(field(r, 'uploadedAt', 'uploaded_at'))}</pubDate>\n"
         item += f"      <size>{size}</size>\n"
-        item += f"      <enclosure url={quoteattr(link)} length=\"{size}\" type=\"application/x-bittorrent\"/>\n"
+        item += f"      <enclosure url={quoteattr(dl)} length=\"{size}\" type=\"application/x-bittorrent\"/>\n"
         for c in cats:
             item += attr("category", c)
         item += attr("size", size)
@@ -248,6 +284,8 @@ class Handler(BaseHTTPRequestHandler):
         params = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path == "/healthz":
             return self.send(200, "ok\n", "text/plain")
+        if url.path == "/download":
+            return self.download(params.get("u", ""))
         if url.path.rstrip("/") not in ("/api", "/api/v1/api"):
             return self.send(404, error_xml(202, "Not found"))
 
@@ -267,9 +305,29 @@ class Handler(BaseHTTPRequestHandler):
         except ChillError as e:
             log.error("search %r failed: %s", query, e)
             return self.send(200, error_xml(900, str(e)))
-        items = render_items(results, t, wanted)
+        items = render_items(results, t, wanted, f"http://{self.headers.get('Host', f'chill-torznab:{PORT}')}")
         log.info("t=%s q=%r -> %d results, %d returned", t, query, len(results), items.count("<item>"))
         return self.send(200, rss(items))
+
+    def download(self, url):
+        if not url.startswith(DOWNLOAD_PREFIX):
+            return self.send(400, "only chill.institute download links are proxied\n", "text/plain")
+        try:
+            kind, value = resolve_download(url)
+        except ChillError as e:
+            log.error("download failed: %s", e)
+            return self.send(502, f"{e}\n", "text/plain")
+        if kind == "magnet":
+            self.send_response(302)
+            self.send_header("Location", value)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-bittorrent")
+        self.send_header("Content-Length", str(len(value)))
+        self.end_headers()
+        self.wfile.write(value)
 
     def log_message(self, fmt, *args):
         log.debug("%s %s", self.address_string(), fmt % args)
