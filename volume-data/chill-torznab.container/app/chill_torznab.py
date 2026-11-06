@@ -173,7 +173,23 @@ def build_query(params):
     return q.strip()
 
 
-def category(result):
+def player_query(query):
+    """"Vienna Open Alcaraz vs De Minaur" -> "Alcaraz De Minaur".
+
+    Sportarr titles matches "<tournament> <player> vs <player>", but releases are
+    often named after the players only, which chill's free-text search won't find
+    with the tournament name in the query.
+    """
+    parts = re.split(r"\s+vs\.?\s+", query, maxsplit=1, flags=re.I)
+    if len(parts) != 2 or not parts[0].split() or not parts[1].strip():
+        return None
+    return f"{parts[0].split()[-1]} {parts[1].strip()}"
+
+
+def category(result, sport_search=False):
+    if sport_search:
+        # Sportarr matches releases to events itself and drops non-sports results.
+        return CAT_TV, CAT_TV_SPORT
     info = field(result, "releaseInfo", "release_info") or {}
     title = result.get("title", "")
     res = (info.get("resolution") or "").lower()
@@ -208,13 +224,13 @@ def attr(name, value):
     return f'      <torznab:attr name="{name}" value={quoteattr(str(value))}/>\n'
 
 
-def render_items(results, search_type, wanted_cats, base_url):
+def render_items(results, search_type, wanted_cats, base_url, sport_search=False):
     out = []
     for r in results:
         link = r.get("link") or ""
         if not link:
             continue
-        cat, subcat = category(r)
+        cat, subcat = category(r, sport_search)
         # chill does free-text matching, so drop e.g. TV episodes from a movie search.
         expected = {"movie": CAT_MOVIES, "tvsearch": CAT_TV, "music": CAT_AUDIO}.get(search_type)
         if expected and cat != expected:
@@ -300,13 +316,26 @@ class Handler(BaseHTTPRequestHandler):
         wanted = {int(c) for c in params.get("cat", "").split(",") if c.strip().isdigit()}
         music_only = t == "music" or (wanted and all(c // 1000 == 3 for c in wanted))
         query = build_query(params) or (EMPTY_MUSIC_QUERY if music_only else EMPTY_QUERY)
+        # Only Sportarr asks for TV/Sport (5060); Sonarr's sync leaves it out.
+        # Interactive searches send no categories at all, so try players there too.
+        sport_search = CAT_TV_SPORT in wanted
+        queries = [query]
+        if (sport_search or not wanted) and (pq := player_query(query)):
+            queries.append(pq)
+        results, seen = [], set()
         try:
-            results = chill_search(query)
+            for q in queries:
+                for r in chill_search(q):
+                    key = (r.get("id"), r.get("link"))
+                    if key not in seen:
+                        seen.add(key)
+                        results.append(r)
         except ChillError as e:
-            log.error("search %r failed: %s", query, e)
+            log.error("search %r failed: %s", queries, e)
             return self.send(200, error_xml(900, str(e)))
-        items = render_items(results, t, wanted, f"http://{self.headers.get('Host', f'chill-torznab:{PORT}')}")
-        log.info("t=%s q=%r -> %d results, %d returned", t, query, len(results), items.count("<item>"))
+        base_url = f"http://{self.headers.get('Host', f'chill-torznab:{PORT}')}"
+        items = render_items(results, t, wanted, base_url, sport_search)
+        log.info("t=%s q=%r -> %d results, %d returned", t, queries, len(results), items.count("<item>"))
         return self.send(200, rss(items))
 
     def download(self, url):
