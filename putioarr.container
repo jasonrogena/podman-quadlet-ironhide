@@ -2,19 +2,8 @@
 Description=putioarr (Transmission-compatible put.io proxy for the arr stack)
 
 [Container]
-# Built locally with volume-data/putioarr.container/putioarr-local.patch, which
-# - builds arm64 against musl (upstream's glibc binary on an Alpine base fails
-#   with "__res_init: symbol not found")
-# - speaks stricter Transmission RPC for Sportarr: answers session-stats, sends
-#   rpc-version/status as numbers, adds percentDone, returns torrent-added from
-#   torrent-add, omits null hashString, takes the category from Transmission labels,
-#   and logs unknown methods instead of panicking
-#   git clone https://github.com/wouterdebie/putioarr.git
-#   cd putioarr
-#   git apply /etc/containers/systemd/volume-data/putioarr.container/putioarr-local.patch
-#   podman build -t localhost/putioarr:latest -f docker/Dockerfile .
-Image=localhost/putioarr:latest
-AutoUpdate=local
+Image=ghcr.io/wouterdebie/putioarr:latest
+AutoUpdate=registry
 Volume=/etc/localtime:/etc/localtime:ro
 Volume=/etc/containers/systemd/env/putioarr.config.toml:/config/config.toml:ro
 Volume=/mnt/md0/media/downloads/arr:/downloads

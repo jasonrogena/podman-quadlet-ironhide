@@ -4,10 +4,13 @@ posting_address = "rogena-me@googlegroups.com"
 subject_prefix = "Blog comments on '"
 subject_suffix = "'"
 body_footer_regex = '--\s*\nYou received this message because you are subscribed to the Google Groups.*'
+moderators = ["jason@rogena.me"]
+moderation_keyword = "DELETE"
 
 [web]
 bind_address = "0.0.0.0:8080"
 theme = "light"
+relay_comments = false
 
 # Usernames and passwords come from THREADMAIL_{IMAP,SMTP}_{USERNAME,PASSWORD}
 # (env/threadmail.env), not from this file.

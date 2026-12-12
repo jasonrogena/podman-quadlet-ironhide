@@ -1,1 +1,2 @@
 syncthing	8384/tcp	http
+syncthing-bep	22000/tcp	raw-tcp
